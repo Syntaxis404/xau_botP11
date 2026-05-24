@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   BarChart, Bar, Cell, ReferenceLine,
@@ -320,6 +320,18 @@ function BacktestPanel({
   const [params, setParams] = useState(DEFAULT_PARAMS);
   const [localRunning, setLocalRunning] = useState(false);
 
+  // localRunningTimerRef: tracked so the timeout can be cancelled on unmount,
+  // preventing a setState call on a dead component (root cause of insertBefore).
+  const localRunningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef         = useRef(true);
+
+  useEffect(() => {
+    return () => {
+      isMountedRef.current = false;
+      if (localRunningTimerRef.current !== null) clearTimeout(localRunningTimerRef.current);
+    };
+  }, []);
+
   const handleRun = async () => {
     if (localRunning) return;
     setLocalRunning(true);
@@ -327,7 +339,10 @@ function BacktestPanel({
       await onRun(params);
     } finally {
       // Keep spinner until external status confirms running or completes
-      setTimeout(() => setLocalRunning(false), 3000);
+      if (localRunningTimerRef.current !== null) clearTimeout(localRunningTimerRef.current);
+      localRunningTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) setLocalRunning(false);
+      }, 3000);
     }
   };
 
@@ -421,10 +436,14 @@ function BacktestPanel({
           <MetricBox label="Max Drawdown"  value={usd(result?.max_drawdown_usd)} sub={pct(result?.max_drawdown_pct)} highlight={(result?.max_drawdown_pct ?? 0) > 20 ? "red" : undefined} />
           <MetricBox label="W / L"         value={<><span className={green}>{result?.wins ?? 0}</span> / <span className={red}>{result?.losses ?? 0}</span></>} />
         </div>
-        {/* Equity curve — single stable container, content guarded by outer hasResult */}
+        {/*
+          Equity curve — stable slot: always two children inside (label + chart).
+          Using EquityCurve's own empty-state guard instead of a conditional render
+          prevents React from changing child count, which caused insertBefore errors.
+        */}
         <div className={result?.equity_curve && result.equity_curve.length > 0 ? "block" : "hidden"}>
           <div className="text-[10px] text-muted-foreground uppercase tracking-widest mb-2">Backtest Equity Curve</div>
-          {result?.equity_curve && <EquityCurve data={result.equity_curve} />}
+          <EquityCurve data={result?.equity_curve ?? []} />
         </div>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { StabilityData } from '@/components/StabilityDashboard';
 import type { ForwardTestingData } from '@/components/ForwardTestingPanel';
 import type { CalibrationData }    from '@/components/AiCalibrationPanel';
@@ -251,7 +251,6 @@ export interface RiskData {
   consecutive_losses: number;
   blocked?: boolean;
   block_reason?: string | null;
-  // Advanced risk fields
   safe_mode?: boolean;
   safe_mode_reason?: string | null;
   safe_mode_activated_at?: string | null;
@@ -581,7 +580,6 @@ export function useBotData() {
   const [backtest, setBacktest]       = useState<BacktestStatus | null>(null);
   const [adaptive, setAdaptive]       = useState<AdaptiveState | null>(null);
   const [aiState, setAiState]         = useState<AiState | null>(null);
-  // ── Advanced analytics state ──────────────────────────────────────────────
   const [forwardTesting, setForwardTesting] = useState<ForwardTestingData | null>(null);
   const [calibration,    setCalibration]    = useState<CalibrationData | null>(null);
   const [tradeQuality,   setTradeQuality]   = useState<TradeQualityData | null>(null);
@@ -591,22 +589,56 @@ export function useBotData() {
   const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
   const [isOffline, setIsOffline]     = useState(false);
 
+  // ── Lifecycle guards ────────────────────────────────────────────────────────
+  // isMounted: prevents state updates after component unmounts (avoids insertBefore
+  // reconciliation errors caused by React trying to update an unmounted fiber tree).
+  // pendingTimers: tracks all scheduled timeouts so they can be cancelled on unmount.
+  const isMounted      = useRef(true);
+  const pendingTimers  = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  // scheduleTimeout: safe setTimeout wrapper — guards callback with isMounted check
+  // and registers the timer ID so cleanup can cancel it if the component unmounts
+  // before the timer fires. No deps needed; reads stable refs at call time.
+  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      // Remove from tracking list
+      pendingTimers.current = pendingTimers.current.filter(t => t !== id);
+      // Guard: skip if component already unmounted
+      if (isMounted.current) fn();
+    }, ms);
+    pendingTimers.current.push(id);
+  }, []);
+
+  // ── Core data fetcher ───────────────────────────────────────────────────────
+  // fetchData is stable ([] deps) — it reads isMounted via closure over the
+  // stable ref object, so it always sees the current .current value at call time.
   const fetchData = useCallback(async <T,>(endpoint: string, setter: (data: T) => void) => {
     try {
       const res = await fetch(`/api/${endpoint}`);
       if (!res.ok) {
         if (res.status === 404 || res.status === 502 || res.status === 503) {
-          setIsOffline(true);
+          if (isMounted.current) setIsOffline(true);
         }
         return;
       }
       const data = await res.json();
-      setter(data as T);
-      setIsOffline(false);
+      // Guard: never update state after unmount — this is the primary cause of
+      // React insertBefore reconciliation errors during rapid state transitions.
+      if (isMounted.current) {
+        setter(data as T);
+        setIsOffline(false);
+      }
     } catch (err) {
-      console.error(`Failed to fetch ${endpoint}`, err);
+      if (isMounted.current) {
+        console.error(`Failed to fetch ${endpoint}`, err);
+      }
     }
   }, []);
+
+  const refreshActivity = useCallback(
+    () => fetchData<ActivityLog>('activity', (d) => setActivityLog(d.events)),
+    [fetchData]
+  );
 
   useEffect(() => {
     const fetchRuntime       = () => fetchData<RuntimeData>('runtime', setRuntime);
@@ -628,7 +660,6 @@ export function useBotData() {
     const fetchBacktest      = () => fetchData<BacktestStatus>('analytics/backtest', setBacktest);
     const fetchAdaptive      = () => fetchData<AdaptiveState>('adaptive', setAdaptive);
     const fetchAi            = () => fetchData<AiState>('ai', setAiState);
-    // Advanced analytics fetchers
     const fetchForwardTesting = () => fetchData<ForwardTestingData>('forward-testing', setForwardTesting);
     const fetchCalibration    = () => fetchData<CalibrationData>('calibration', setCalibration);
     const fetchTradeQuality   = () => fetchData<TradeQualityData>('trade-quality', setTradeQuality);
@@ -663,9 +694,7 @@ export function useBotData() {
       setInterval(() => fetchAnalytics(), 30000),
       setInterval(() => fetchAdaptive(), 15000),
       setInterval(() => fetchAi(), 15000),
-      // Poll backtest more often while running
       setInterval(() => fetchBacktest(), 8000),
-      // Advanced analytics — every 60s (less frequent, state files updated by bot)
       setInterval(() => fetchForwardTesting(), 60000),
       setInterval(() => fetchCalibration(),    90000),
       setInterval(() => fetchTradeQuality(),   60000),
@@ -674,13 +703,21 @@ export function useBotData() {
       setInterval(() => fetchExecAnalytics(),  60000),
     ];
 
-    return () => intervals.forEach(clearInterval);
+    return () => {
+      // Mark unmounted FIRST so any in-flight fetches don't update state
+      isMounted.current = false;
+      // Cancel all polling intervals
+      intervals.forEach(clearInterval);
+      // Cancel all pending action timeouts (startBot, runBacktest, etc.)
+      pendingTimers.current.forEach(clearTimeout);
+      pendingTimers.current = [];
+    };
   }, [fetchData]);
 
-  const refreshActivity = useCallback(
-    () => fetchData<ActivityLog>('activity', (d) => setActivityLog(d.events)),
-    [fetchData]
-  );
+  // ── Action handlers ─────────────────────────────────────────────────────────
+  // All use scheduleTimeout instead of bare setTimeout so:
+  //   1. Callbacks are guarded by isMounted.current
+  //   2. Timer IDs are tracked for cleanup on unmount
 
   const sendControl = useCallback(
     async (command: "running" | "paused" | "stop" | "emergency_stop"): Promise<ControlResult> => {
@@ -695,20 +732,20 @@ export function useBotData() {
           fetchData<ControlData>('bot/control', setControlData),
           fetchData<RuntimeData>('runtime', setRuntime),
         ]);
-        setTimeout(refreshActivity, 400);
+        scheduleTimeout(refreshActivity, 400);
         return data;
       } catch (err) {
         return { success: false, error: String(err) };
       }
     },
-    [fetchData, refreshActivity]
+    [fetchData, refreshActivity, scheduleTimeout]
   );
 
   const startBot = useCallback(async (): Promise<ControlResult> => {
     try {
       const res = await fetch('/api/bot/start', { method: 'POST' });
       const data = await res.json() as ControlResult;
-      setTimeout(async () => {
+      scheduleTimeout(async () => {
         await Promise.all([
           fetchData<RuntimeData>('runtime', setRuntime),
           fetchData<ControlData>('bot/control', setControlData),
@@ -719,13 +756,13 @@ export function useBotData() {
     } catch (err) {
       return { success: false, error: String(err) };
     }
-  }, [fetchData, refreshActivity]);
+  }, [fetchData, refreshActivity, scheduleTimeout]);
 
   const testTelegram = useCallback(async (): Promise<ControlResult> => {
     try {
       const res = await fetch('/api/telegram/test', { method: 'POST' });
       const data = await res.json() as ControlResult;
-      setTimeout(() => {
+      scheduleTimeout(() => {
         fetchData<TelegramStatus>('telegram/status', setTelegram);
         refreshActivity();
       }, 1500);
@@ -733,7 +770,7 @@ export function useBotData() {
     } catch (err) {
       return { success: false, error: String(err) };
     }
-  }, [fetchData, refreshActivity]);
+  }, [fetchData, refreshActivity, scheduleTimeout]);
 
   const saveSetup = useCallback(async (payload: SetupSavePayload): Promise<ControlResult> => {
     try {
@@ -743,7 +780,7 @@ export function useBotData() {
         body:    JSON.stringify(payload),
       });
       const data = await res.json() as ControlResult;
-      setTimeout(() => {
+      scheduleTimeout(() => {
         fetchData<SetupStatus>('setup/status', setSetup);
         refreshActivity();
       }, 500);
@@ -751,13 +788,13 @@ export function useBotData() {
     } catch (err) {
       return { success: false, error: String(err) };
     }
-  }, [fetchData, refreshActivity]);
+  }, [fetchData, refreshActivity, scheduleTimeout]);
 
   const validateSetup = useCallback(async (): Promise<ControlResult & { telegram_ok?: boolean }> => {
     try {
       const res = await fetch('/api/setup/validate', { method: 'POST' });
       const data = await res.json() as ControlResult & { telegram_ok?: boolean };
-      setTimeout(() => {
+      scheduleTimeout(() => {
         fetchData<SetupStatus>('setup/status', setSetup);
         fetchData<TelegramStatus>('telegram/status', setTelegram);
       }, 1000);
@@ -765,13 +802,13 @@ export function useBotData() {
     } catch (err) {
       return { success: false, error: String(err) };
     }
-  }, [fetchData]);
+  }, [fetchData, scheduleTimeout]);
 
   const checkMt5 = useCallback(async (): Promise<{ success: boolean; result?: Mt5Status; error?: string }> => {
     try {
       const res  = await fetch('/api/mt5/check', { method: 'POST' });
       const data = await res.json() as { success: boolean; result?: Mt5Status; error?: string };
-      if (data.result) setMt5Status(data.result);
+      if (data.result && isMounted.current) setMt5Status(data.result);
       return data;
     } catch (err) {
       return { success: false, error: String(err) };
@@ -787,7 +824,7 @@ export function useBotData() {
           body:    JSON.stringify(cfg),
         });
         const data = await res.json() as { success: boolean; config?: RiskConfig; error?: string };
-        if (data.success && data.config) setRiskConfig(data.config);
+        if (data.success && data.config && isMounted.current) setRiskConfig(data.config);
         return { success: data.success, error: data.error };
       } catch (err) {
         return { success: false, error: String(err) };
@@ -811,45 +848,51 @@ export function useBotData() {
 
   const runBacktest = useCallback(async (params: Record<string, unknown>): Promise<void> => {
     try {
-      // Optimistically mark as running
-      setBacktest(prev => ({ ...(prev ?? { status: "idle" }), status: "running" }));
+      // Optimistically mark as running — spread only safe base fields to avoid shape corruption
+      if (isMounted.current) {
+        setBacktest(prev => ({
+          status: "running",
+          // Preserve params from previous run if available
+          params: prev?.params,
+        }));
+      }
       await fetch('/api/analytics/backtest', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
         body:    JSON.stringify(params),
       });
-      // Poll backtest result after a short delay
-      setTimeout(() => fetchData<BacktestStatus>('analytics/backtest', setBacktest), 5000);
-      setTimeout(() => fetchData<BacktestStatus>('analytics/backtest', setBacktest), 15000);
-      setTimeout(() => fetchData<BacktestStatus>('analytics/backtest', setBacktest), 30000);
-      setTimeout(() => fetchData<BacktestStatus>('analytics/backtest', setBacktest), 60000);
-      setTimeout(() => fetchData<BacktestStatus>('analytics/backtest', setBacktest), 90000);
+      // Poll at increasing intervals — all guarded by scheduleTimeout
+      scheduleTimeout(() => fetchData<BacktestStatus>('analytics/backtest', setBacktest), 5000);
+      scheduleTimeout(() => fetchData<BacktestStatus>('analytics/backtest', setBacktest), 15000);
+      scheduleTimeout(() => fetchData<BacktestStatus>('analytics/backtest', setBacktest), 30000);
+      scheduleTimeout(() => fetchData<BacktestStatus>('analytics/backtest', setBacktest), 60000);
+      scheduleTimeout(() => fetchData<BacktestStatus>('analytics/backtest', setBacktest), 90000);
     } catch (err) {
-      setBacktest({ status: "error", error: String(err) });
+      if (isMounted.current) setBacktest({ status: "error", error: String(err) });
     }
-  }, [fetchData]);
+  }, [fetchData, scheduleTimeout]);
 
   const runCalibration = useCallback(async (): Promise<void> => {
     try {
       await fetch('/api/calibration/run', { method: 'POST' });
-      setTimeout(() => fetchData<CalibrationData>('calibration', setCalibration), 5000);
-      setTimeout(() => fetchData<CalibrationData>('calibration', setCalibration), 15000);
+      scheduleTimeout(() => fetchData<CalibrationData>('calibration', setCalibration), 5000);
+      scheduleTimeout(() => fetchData<CalibrationData>('calibration', setCalibration), 15000);
     } catch { /* non-fatal */ }
-  }, [fetchData]);
+  }, [fetchData, scheduleTimeout]);
 
   const runOptimization = useCallback(async (): Promise<void> => {
     try {
       await fetch('/api/optimization/run', { method: 'POST' });
-      setTimeout(() => fetchData<AdaptiveOptimizationData>('optimization', setOptimization), 5000);
-      setTimeout(() => fetchData<AdaptiveOptimizationData>('optimization', setOptimization), 15000);
+      scheduleTimeout(() => fetchData<AdaptiveOptimizationData>('optimization', setOptimization), 5000);
+      scheduleTimeout(() => fetchData<AdaptiveOptimizationData>('optimization', setOptimization), 15000);
     } catch { /* non-fatal */ }
-  }, [fetchData]);
+  }, [fetchData, scheduleTimeout]);
 
   const refreshForwardTesting = useCallback(async (): Promise<void> => {
     try {
       const res = await fetch('/api/forward-testing/refresh', { method: 'POST' });
       const data = await res.json() as { success: boolean; data?: ForwardTestingData };
-      if (data.success && data.data) setForwardTesting(data.data);
+      if (data.success && data.data && isMounted.current) setForwardTesting(data.data);
     } catch { /* non-fatal */ }
   }, []);
 

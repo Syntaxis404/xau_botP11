@@ -510,7 +510,7 @@ export default function Dashboard() {
                     <div className="space-y-0 max-h-[200px] overflow-y-auto custom-scrollbar text-xs font-mono pr-1">
                       {runtime.recent_events.length > 0 ? (
                         runtime.recent_events.map((ev, i) => (
-                          <div key={i} className="flex gap-2 py-1.5 border-b border-border/20 last:border-0 hover:bg-white/[0.03] px-1 transition-colors">
+                          <div key={`${ev.timestamp}-${ev.type}-${i}`} className="flex gap-2 py-1.5 border-b border-border/20 last:border-0 hover:bg-white/[0.03] px-1 transition-colors">
                             <span className="text-muted-foreground shrink-0 w-11">
                               {format(new Date(ev.timestamp), "HH:mm")}
                             </span>

@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -69,6 +69,19 @@ export default function BotControls({
   const [pending, setPending]         = useState<ActionKey>(null);
   const [confirmStop, setConfirmStop] = useState(false);
   const [feedback, setFeedback]       = useState<{ text: string; ok: boolean } | null>(null);
+
+  // feedbackTimerRef: tracks the auto-clear timeout for the feedback message.
+  // Cancelled on unmount to prevent setState on a dead component (which causes
+  // React insertBefore reconciliation errors on next mount).
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMounted        = useRef(true);
+
+  useEffect(() => {
+    return () => {
+      isMounted.current = false;
+      if (feedbackTimerRef.current !== null) clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
 
   // ── Derived booleans — memoised so identity is stable across re-renders ────
   const {
@@ -158,18 +171,25 @@ export default function BotControls({
     setFeedback(null);
     try {
       const result = await action();
+      if (!isMounted.current) return;
+      // Cancel any in-flight feedback timer before scheduling a new one
+      if (feedbackTimerRef.current !== null) clearTimeout(feedbackTimerRef.current);
       if (!result.success) {
         setFeedback({ text: result.message ?? result.error ?? "Action failed", ok: false });
-        setTimeout(() => setFeedback(null), 5000);
+        feedbackTimerRef.current = setTimeout(() => {
+          if (isMounted.current) setFeedback(null);
+        }, 5000);
       } else {
         const successText = key === "start"
           ? "Bot starting — waiting for execution loop…"
           : "";
         setFeedback({ text: successText, ok: true });
-        setTimeout(() => setFeedback(null), 4000);
+        feedbackTimerRef.current = setTimeout(() => {
+          if (isMounted.current) setFeedback(null);
+        }, 4000);
       }
     } finally {
-      setPending(null);
+      if (isMounted.current) setPending(null);
     }
   };
 
