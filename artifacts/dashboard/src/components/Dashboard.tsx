@@ -1,34 +1,52 @@
-import { useMemo } from "react";
-import { useBotData } from "@/hooks/use-bot-data";
+// ─────────────────────────────────────────────────────────────────────────────
+// Dashboard — lean orchestrator.
+//
+// Architecture:
+//  · State comes entirely from the Zustand store (no local hook).
+//  · BotControls subscribes to the store directly (no props).
+//  · Heavy analytics panels are lazy-loaded + wrapped in Suspense.
+//  · ALL panels are wrapped in ErrorBoundary (safe-mode: crash = disable only).
+//  · Every conditional render uses className (block/hidden) — never adjacent
+//    {condition && <Element>} siblings. This eliminates insertBefore errors.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { useMemo, memo, lazy, Suspense } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { useBotStore } from "@/store/botStore";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   AlertTriangle, ArrowDownRight, ArrowUpRight,
-  Clock, ActivitySquare, RefreshCcw,
-  Timer, WifiOff,
+  Clock, ActivitySquare, RefreshCcw, Timer, WifiOff,
 } from "lucide-react";
 import { format } from "date-fns";
-import BotControls from "./BotControls";
-import SetupWizard from "./SetupWizard";
-import Mt5StatusCard from "./Mt5Status";
-import EnvHealthCard from "./EnvHealth";
-import ActivityTimeline from "./ActivityTimeline";
-import RiskDashboard from "./RiskDashboard";
-import SignalQualityCard from "./SignalQualityCard";
-import StabilityDashboard from "./StabilityDashboard";
-import AnalyticsDashboard from "./AnalyticsDashboard";
-import AdaptiveStatus from "./AdaptiveStatus";
-import AiStatus from "./AiStatus";
-import ForwardTestingPanel from "./ForwardTestingPanel";
-import AiCalibrationPanel from "./AiCalibrationPanel";
-import TradeQualityPanel from "./TradeQualityPanel";
-import OvertradingPanel from "./OvertradingPanel";
-import ExecutionAnalyticsPanel from "./ExecutionAnalyticsPanel";
-import AdaptiveOptimizationPanel from "./AdaptiveOptimizationPanel";
-import ErrorBoundary from "./ErrorBoundary";
 
-// ── Pure helpers (stable references, never cause re-renders) ────────────────
+import BotControls          from "./BotControls";
+import SetupWizard          from "./SetupWizard";
+import Mt5StatusCard        from "./Mt5Status";
+import EnvHealthCard        from "./EnvHealth";
+import ActivityTimeline     from "./ActivityTimeline";
+import RiskDashboard        from "./RiskDashboard";
+import SignalQualityCard    from "./SignalQualityCard";
+import StabilityDashboard   from "./StabilityDashboard";
+import AdaptiveStatus       from "./AdaptiveStatus";
+import AiStatus             from "./AiStatus";
+import ErrorBoundary        from "./ErrorBoundary";
+
+// ── Lazy-loaded heavy panels ───────────────────────────────────────────────────
+// Each panel is an independent module. A crash in one won't affect others.
+
+const AnalyticsDashboard         = lazy(() => import("./AnalyticsDashboard"));
+const ForwardTestingPanel        = lazy(() => import("./ForwardTestingPanel"));
+const AiCalibrationPanel         = lazy(() => import("./AiCalibrationPanel"));
+const TradeQualityPanel          = lazy(() => import("./TradeQualityPanel"));
+const OvertradingPanel           = lazy(() => import("./OvertradingPanel"));
+const AdaptiveOptimizationPanel  = lazy(() => import("./AdaptiveOptimizationPanel"));
+const ExecutionAnalyticsPanel    = lazy(() => import("./ExecutionAnalyticsPanel"));
+
+// ── Helpers (stable module-level — never cause re-renders) ────────────────────
+
 const getHealthColor = (health?: string) => {
   switch (health) {
     case "healthy":    return "bg-emerald-500/10 text-emerald-400 border-emerald-500/20";
@@ -51,25 +69,77 @@ const usd = (val?: number | null) => {
   }).format(val);
 };
 
+// Panel skeleton — used in Suspense fallbacks
+const PanelSkeleton = () => (
+  <Card className="border-border/50 bg-card/50 shadow-none">
+    <CardContent className="pt-6">
+      <Skeleton className="h-32 w-full" />
+    </CardContent>
+  </Card>
+);
+
+// ── Memoised panel wrappers ────────────────────────────────────────────────────
+// React.memo ensures panels only re-render when their specific props change,
+// not every time Dashboard re-renders from a polling update.
+
+const MemoSetupWizard       = memo(SetupWizard);
+const MemoEnvHealthCard     = memo(EnvHealthCard);
+const MemoStabilityDashboard = memo(StabilityDashboard);
+const MemoActivityTimeline  = memo(ActivityTimeline);
+const MemoRiskDashboard     = memo(RiskDashboard);
+const MemoSignalQualityCard = memo(SignalQualityCard);
+const MemoAdaptiveStatus    = memo(AdaptiveStatus);
+const MemoAiStatus          = memo(AiStatus);
+const MemoMt5StatusCard     = memo(Mt5StatusCard);
+
+// ── Dashboard ─────────────────────────────────────────────────────────────────
+
 export default function Dashboard() {
+  // Selective Zustand subscriptions.
+  // useShallow batches the selection into one subscription so Dashboard only
+  // re-renders when any of these specific values change — not on every store update.
   const {
     runtime, trades, strategyResp, cooldown, risk, riskConfig, market,
-    controlData, setup, mt5Status, envHealth, activityLog, signalQuality,
-    stability, analytics, backtest, adaptive, aiState,
+    setup, mt5Status, envHealth, activityLog, signalQuality, stability,
+    analytics, backtest, adaptive, aiState,
     forwardTesting, calibration, tradeQuality, overtrading, optimization, execAnalytics,
     lastRefreshed, isOffline,
-    sendControl, startBot, saveSetup, validateSetup, checkMt5, updateRiskConfig,
-    clearSafeMode, runBacktest, runCalibration, runOptimization, refreshForwardTesting,
-  } = useBotData();
+  } = useBotStore(useShallow(s => ({
+    runtime: s.runtime, trades: s.trades, strategyResp: s.strategyResp,
+    cooldown: s.cooldown, risk: s.risk, riskConfig: s.riskConfig, market: s.market,
+    setup: s.setup, mt5Status: s.mt5Status, envHealth: s.envHealth,
+    activityLog: s.activityLog, signalQuality: s.signalQuality, stability: s.stability,
+    analytics: s.analytics, backtest: s.backtest, adaptive: s.adaptive, aiState: s.aiState,
+    forwardTesting: s.forwardTesting, calibration: s.calibration,
+    tradeQuality: s.tradeQuality, overtrading: s.overtrading,
+    optimization: s.optimization, execAnalytics: s.execAnalytics,
+    lastRefreshed: s.lastRefreshed, isOffline: s.isOffline,
+  })));
 
-  // Stable computed booleans — memoised so they don't change identity on every render
-  const hasData        = !!(runtime || trades || market);
-  const showTopBanner  = isOffline && !runtime;
-  const showBotBanner  = isOffline && !!runtime;
-  const showCooldown   = !!cooldown?.active;
-  const showClosed     = !!(trades && trades.closed_trades.length > 0);
+  // Stable action references — never change after mount
+  const saveSetup          = useBotStore(s => s.saveSetup);
+  const validateSetup      = useBotStore(s => s.validateSetup);
+  const checkMt5           = useBotStore(s => s.checkMt5);
+  const updateRiskConfig   = useBotStore(s => s.updateRiskConfig);
+  const clearSafeMode      = useBotStore(s => s.clearSafeMode);
+  const runBacktest        = useBotStore(s => s.runBacktest);
+  const runCalibration     = useBotStore(s => s.runCalibration);
+  const runOptimization    = useBotStore(s => s.runOptimization);
+  const refreshForwardTest = useBotStore(s => s.refreshForwardTesting);
+
+  // Stable computed booleans
+  const hasData      = !!(runtime || trades || market);
+  const showTopBanner = isOffline && !runtime;
+  const showBotBanner = isOffline && !!runtime;
+  const showCooldown  = !!cooldown?.active;
+  const showClosed    = !!(trades && trades.closed_trades.length > 0);
 
   const strategies = useMemo(() => strategyResp?.strategies ?? null, [strategyResp]);
+
+  if (import.meta.env.DEV) {
+    // Dev-only render log — helps trace excessive re-renders
+    console.debug("[Dashboard] render", { hasData, isOffline });
+  }
 
   return (
     <div className="min-h-screen bg-background text-foreground pb-12 font-mono selection:bg-primary/30">
@@ -81,10 +151,7 @@ export default function Dashboard() {
           <div className="flex items-center gap-3">
             <h1 className="text-base font-bold tracking-tight">XAUUSD Bot</h1>
 
-            {/*
-              Badge area — always a single ternary slot.
-              Ternaries are always safe: React replaces the single slot in-place.
-            */}
+            {/* Badge slot — always one ternary: stable sibling */}
             {runtime ? (
               <Badge variant="outline"
                 className={`rounded-sm text-[10px] uppercase px-1.5 py-0 ${getHealthColor(runtime.health)}`}>
@@ -94,20 +161,13 @@ export default function Dashboard() {
               <Skeleton className="h-5 w-20" />
             )}
 
-            {/*
-              Status text — ALWAYS rendered (stable sibling).
-              Visibility controlled by className to prevent sibling count change.
-            */}
+            {/* Status text — always rendered, className controls visibility */}
             <span className={`text-xs text-muted-foreground hidden sm:inline ${runtime ? "" : "invisible pointer-events-none"}`}>
               {runtime?.status ?? ""}
             </span>
           </div>
 
           <div className="flex items-center gap-4 text-xs text-muted-foreground">
-            {/*
-              Uptime — ALWAYS rendered (stable sibling).
-              Hidden via className when runtime is null.
-            */}
             <span className={`flex items-center gap-1 ${runtime ? "" : "hidden"}`}>
               <Clock className="w-3 h-3" /> {runtime?.uptime ?? ""}
             </span>
@@ -123,10 +183,10 @@ export default function Dashboard() {
         <div className="space-y-4">
 
           {/*
-            ── Offline banners ─────────────────────────────────────────────────
-            BOTH always rendered — visibility via className.
-            Never use {cond && <div>} as adjacent siblings; they shift sibling
-            indices and cause React insertBefore reconciliation errors.
+            ── Offline banners ──────────────────────────────────────────────────
+            Always rendered — visibility via className.
+            Never {cond && <div>} adjacent siblings: they shift sibling indices
+            and cause React insertBefore reconciliation errors.
           */}
           <div className={showTopBanner
             ? "flex items-center gap-3 px-4 py-3 rounded-md border border-amber-500/30 bg-amber-500/5 text-amber-400 text-sm"
@@ -136,55 +196,50 @@ export default function Dashboard() {
           </div>
 
           {/* ── Setup Wizard ──────────────────────────────────────────────── */}
-          <SetupWizard setup={setup} onSave={saveSetup} onValidate={validateSetup} />
+          <MemoSetupWizard setup={setup} onSave={saveSetup} onValidate={validateSetup} />
 
-          {/* ── Bot Controls ──────────────────────────────────────────────── */}
+          {/* ── Bot Controls — subscribes to store directly, no props ──────── */}
           <ErrorBoundary label="BotControls">
-            <BotControls
-              runtime={runtime}
-              controlData={controlData}
-              isOffline={isOffline}
-              onStart={startBot}
-              onPause={() => sendControl("paused")}
-              onResume={() => sendControl("running")}
-              onStop={() => sendControl("stop")}
-              onEmergencyStop={() => sendControl("emergency_stop")}
-            />
+            <BotControls />
           </ErrorBoundary>
 
           {/* ── Python Environment Health ──────────────────────────────────── */}
           <ErrorBoundary label="EnvHealth">
-            <EnvHealthCard envHealth={envHealth} />
+            <MemoEnvHealthCard envHealth={envHealth} />
           </ErrorBoundary>
 
           {/* ── Stability Monitor ─────────────────────────────────────────── */}
           <ErrorBoundary label="StabilityDashboard">
-            <StabilityDashboard data={stability} onClearSafeMode={clearSafeMode} />
+            <MemoStabilityDashboard data={stability} onClearSafeMode={clearSafeMode} />
           </ErrorBoundary>
 
           {/* ── Activity Timeline ─────────────────────────────────────────── */}
           <ErrorBoundary label="ActivityTimeline">
-            <ActivityTimeline events={activityLog} />
+            <MemoActivityTimeline events={activityLog} />
           </ErrorBoundary>
 
           {/*
             ── Main data grid ────────────────────────────────────────────────
-            Always rendered — hidden via className when no data is available.
-            This keeps sibling order stable so React never needs to insertBefore
-            the AnalyticsDashboard below.
+            Always rendered — hidden via className when no data yet.
           */}
           <div className={hasData ? "space-y-4" : "hidden"}>
 
-            {/* Top 4-column stats grid — FIXED count: always 3 cards */}
+            {/* ── Price / Performance / Risk row ───────────────────────── */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
 
               {/* Live Price */}
               <Card className="lg:col-span-2 border-border/50 bg-card/50 shadow-none">
                 <CardHeader className="pb-2 flex flex-row items-start justify-between">
                   <CardTitle className="text-xs text-muted-foreground uppercase tracking-widest">Live Market · XAUUSD</CardTitle>
-                  {market?._stale && (
-                    <Badge variant="outline" className="text-amber-500 border-amber-500/20 bg-amber-500/10 text-[10px]">STALE</Badge>
-                  )}
+                  {/*
+                    Stale badge — always rendered, className controls visibility.
+                    Previously: {market?._stale && <Badge>} caused insertBefore
+                    because it added/removed a child from the flex header.
+                  */}
+                  <Badge variant="outline"
+                    className={`text-amber-500 border-amber-500/20 bg-amber-500/10 text-[10px] ${market?._stale ? "visible" : "invisible pointer-events-none"}`}>
+                    STALE
+                  </Badge>
                 </CardHeader>
                 <CardContent>
                   {market ? (
@@ -293,9 +348,13 @@ export default function Dashboard() {
                         <span className="font-bold">
                           {risk.safe_mode ? "⚡ SAFE MODE" : risk.blocked ? "⛔ BLOCKED" : "✓ ALLOWED"}
                         </span>
-                        {(risk.safe_mode || risk.blocked) && (
-                          <span className="opacity-75 truncate">{risk.block_reason ?? risk.safe_mode_reason}</span>
-                        )}
+                        {/*
+                          Reason span — always rendered; hidden via className.
+                          Previously: {cond && <span>} added a sibling dynamically.
+                        */}
+                        <span className={`opacity-75 truncate ${(risk.safe_mode || risk.blocked) ? "" : "hidden"}`}>
+                          {risk.block_reason ?? risk.safe_mode_reason ?? ""}
+                        </span>
                       </div>
                       <div className="grid grid-cols-2 gap-y-2 gap-x-2 text-sm">
                         <div>
@@ -327,12 +386,8 @@ export default function Dashboard() {
             </div>
 
             {/*
-              ── Cooldown card ───────────────────────────────────────────────
-              MOVED OUT OF THE GRID — a conditional child inside a CSS grid
-              is the most common cause of insertBefore errors because React
-              tracks sibling positions and a conditional grid child changes
-              those positions when it appears/disappears.
-              Always rendered here; shown/hidden via className.
+              ── Cooldown — always rendered, shown/hidden via className ───────
+              Removing from grid prevents the conditional-grid-child insertBefore.
             */}
             <div className={showCooldown ? "block" : "hidden"}>
               <Card className="border-amber-500/30 bg-amber-500/5 shadow-none">
@@ -352,29 +407,41 @@ export default function Dashboard() {
             </div>
 
             {/* Advanced Risk Dashboard */}
-            <RiskDashboard risk={risk} riskConfig={riskConfig} onSaveConfig={updateRiskConfig} />
+            <ErrorBoundary label="RiskDashboard">
+              <MemoRiskDashboard risk={risk} riskConfig={riskConfig} onSaveConfig={updateRiskConfig} />
+            </ErrorBoundary>
 
             {/* Signal Entry Filters */}
-            <SignalQualityCard data={signalQuality} />
+            <ErrorBoundary label="SignalQuality">
+              <MemoSignalQualityCard data={signalQuality} />
+            </ErrorBoundary>
 
             {/* Adaptive Engine */}
-            <AdaptiveStatus data={adaptive} />
+            <ErrorBoundary label="AdaptiveStatus">
+              <MemoAdaptiveStatus data={adaptive} />
+            </ErrorBoundary>
 
-            {/* AI Engine Local */}
-            <AiStatus data={aiState} />
+            {/* AI Engine */}
+            <ErrorBoundary label="AiStatus">
+              <MemoAiStatus data={aiState} />
+            </ErrorBoundary>
 
-            {/* Second grid row */}
+            {/* ── Second grid row ──────────────────────────────────────── */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
 
               {/* Strategies */}
               <Card className="lg:col-span-2 border-border/50 bg-card/50 shadow-none">
                 <CardHeader className="pb-2 flex flex-row items-start justify-between">
                   <CardTitle className="text-xs text-muted-foreground uppercase tracking-widest">Strategies</CardTitle>
-                  {strategyResp?.active_strategy && (
-                    <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 text-[10px]">
-                      Active: {strategyResp.active_strategy.replace(/_/g, " ")}
-                    </Badge>
-                  )}
+                  {/*
+                    Active strategy badge — always rendered, className controls visibility.
+                    Previously: {strategyResp?.active_strategy && <Badge>} caused
+                    insertBefore when the badge appeared/disappeared in the flex header.
+                  */}
+                  <Badge variant="outline"
+                    className={`bg-primary/10 text-primary border-primary/20 text-[10px] ${strategyResp?.active_strategy ? "visible" : "invisible pointer-events-none"}`}>
+                    Active: {strategyResp?.active_strategy?.replace(/_/g, " ") ?? ""}
+                  </Badge>
                 </CardHeader>
                 <CardContent>
                   {strategies ? (
@@ -391,22 +458,23 @@ export default function Dashboard() {
                           <div className="text-xs text-muted-foreground">
                             W <span className="text-emerald-400">{data.wins}</span>{" "}
                             L <span className="text-red-400">{data.losses}</span>
-                            {data.win_rate != null && (
-                              <span className="ml-2 text-gray-500">({data.win_rate.toFixed(0)}%)</span>
-                            )}
+                            {/* Win rate — always rendered; className controls visibility */}
+                            <span className={`ml-2 text-gray-500 ${data.win_rate != null ? "" : "hidden"}`}>
+                              ({data.win_rate?.toFixed(0) ?? ""}%)
+                            </span>
                           </div>
-                          {data.auto_disabled && (
-                            <div className="text-[10px] text-amber-400 mt-1">Auto-disabled</div>
-                          )}
+                          {/* Auto-disabled label — always rendered; className controls */}
+                          <div className={`text-[10px] text-amber-400 mt-1 ${data.auto_disabled ? "" : "hidden"}`}>
+                            Auto-disabled
+                          </div>
                         </div>
                       ))}
                     </div>
                   ) : <Skeleton className="h-24 w-full" />}
-                  {strategyResp?.last_selection_reason && (
-                    <div className="mt-3 text-xs text-muted-foreground border-t border-border/30 pt-2 leading-relaxed">
-                      {strategyResp.last_selection_reason}
-                    </div>
-                  )}
+                  {/* Strategy reason — always rendered; className controls visibility */}
+                  <div className={`mt-3 text-xs text-muted-foreground border-t border-border/30 pt-2 leading-relaxed ${strategyResp?.last_selection_reason ? "" : "hidden"}`}>
+                    {strategyResp?.last_selection_reason ?? ""}
+                  </div>
                 </CardContent>
               </Card>
 
@@ -483,18 +551,23 @@ export default function Dashboard() {
                           </div>
                         </div>
                       </div>
-                      {runtime.last_crash_reason && (
-                        <div className="p-2.5 bg-red-500/10 border border-red-500/20 rounded text-xs">
-                          <div className="flex items-center gap-2 text-red-400 mb-1">
-                            <AlertTriangle className="w-3.5 h-3.5" />
-                            <span className="font-bold uppercase tracking-wider">Last Crash</span>
-                            {runtime.last_crash_at && (
-                              <span className="opacity-60 ml-auto">{format(new Date(runtime.last_crash_at), "MM/dd HH:mm")}</span>
-                            )}
-                          </div>
-                          <div className="text-red-300/80 font-mono break-all line-clamp-2">{runtime.last_crash_reason}</div>
+                      {/*
+                        Crash reason — always rendered; className controls visibility.
+                        Previously: {runtime.last_crash_reason && <div>} added a
+                        sibling dynamically inside space-y-3, causing insertBefore.
+                      */}
+                      <div className={`p-2.5 bg-red-500/10 border border-red-500/20 rounded text-xs ${runtime.last_crash_reason ? "" : "hidden"}`}>
+                        <div className="flex items-center gap-2 text-red-400 mb-1">
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          <span className="font-bold uppercase tracking-wider">Last Crash</span>
+                          <span className={`opacity-60 ml-auto ${runtime.last_crash_at ? "" : "hidden"}`}>
+                            {runtime.last_crash_at ? format(new Date(runtime.last_crash_at), "MM/dd HH:mm") : ""}
+                          </span>
                         </div>
-                      )}
+                        <div className="text-red-300/80 font-mono break-all line-clamp-2">
+                          {runtime.last_crash_reason ?? ""}
+                        </div>
+                      </div>
                     </div>
                   ) : <Skeleton className="h-24 w-full" />}
                 </CardContent>
@@ -510,14 +583,15 @@ export default function Dashboard() {
                     <div className="space-y-0 max-h-[200px] overflow-y-auto custom-scrollbar text-xs font-mono pr-1">
                       {runtime.recent_events.length > 0 ? (
                         runtime.recent_events.map((ev, i) => (
-                          <div key={`${ev.timestamp}-${ev.type}-${i}`} className="flex gap-2 py-1.5 border-b border-border/20 last:border-0 hover:bg-white/[0.03] px-1 transition-colors">
+                          <div key={`${ev.timestamp}-${ev.type}-${i}`}
+                            className="flex gap-2 py-1.5 border-b border-border/20 last:border-0 hover:bg-white/[0.03] px-1 transition-colors">
                             <span className="text-muted-foreground shrink-0 w-11">
                               {format(new Date(ev.timestamp), "HH:mm")}
                             </span>
                             <span className={`shrink-0 w-16 ${
-                              ev.type === "ERROR"    ? "text-red-400"   :
-                              ev.type === "WARNING"  ? "text-amber-400" :
-                              ev.type === "INFO"     ? "text-blue-400"  : "text-gray-500"
+                              ev.type === "ERROR"   ? "text-red-400"   :
+                              ev.type === "WARNING" ? "text-amber-400" :
+                              ev.type === "INFO"    ? "text-blue-400"  : "text-gray-500"
                             }`}>{ev.type}</span>
                             <span className="text-gray-300 truncate">{ev.message}</span>
                           </div>
@@ -532,14 +606,14 @@ export default function Dashboard() {
 
               {/* MT5 Connection */}
               <div className="lg:col-span-2">
-                <Mt5StatusCard mt5={mt5Status} onCheck={checkMt5} />
+                <ErrorBoundary label="Mt5Status">
+                  <MemoMt5StatusCard mt5={mt5Status} onCheck={checkMt5} />
+                </ErrorBoundary>
               </div>
 
               {/*
-                ── Closed Trades ───────────────────────────────────────────
-                Always rendered as the LAST grid child (stable position).
-                Hidden via className when no closed trades exist.
-                A conditional grid child is the #1 cause of insertBefore errors.
+                ── Closed Trades — always last grid child (stable position) ──
+                Hidden via className when no closed trades.
               */}
               <Card className={`lg:col-span-4 border-border/50 bg-card/50 shadow-none ${showClosed ? "" : "hidden"}`}>
                 <CardHeader className="pb-2 flex flex-row items-center justify-between">
@@ -576,49 +650,70 @@ export default function Dashboard() {
               </Card>
 
             </div>
-          </div>
 
-          {/* ── Analytics & Backtesting Dashboard ─────────────────────────── */}
-          <AnalyticsDashboard
-            analytics={analytics}
-            backtest={backtest}
-            onRunBacktest={runBacktest}
-          />
+            {/* ── Analytics & Backtesting ── lazy-loaded ───────────────────── */}
+            <ErrorBoundary label="AnalyticsDashboard">
+              <Suspense fallback={<PanelSkeleton />}>
+                <AnalyticsDashboard
+                  analytics={analytics}
+                  backtest={backtest}
+                  onRunBacktest={runBacktest}
+                />
+              </Suspense>
+            </ErrorBoundary>
 
-          {/* ── Advanced Analytics Section ────────────────────────────────── */}
-          <div className="border-t border-border/30 pt-2">
-            <h2 className="text-[10px] text-muted-foreground uppercase tracking-[0.2em] font-semibold mb-3 px-0.5">
-              Advanced Forward Testing &amp; Calibration
-            </h2>
-            <div className="flex flex-col gap-4">
-              <ErrorBoundary label="ForwardTesting">
-                <ForwardTestingPanel data={forwardTesting} onRefresh={refreshForwardTesting} />
-              </ErrorBoundary>
-              <ErrorBoundary label="AiCalibration">
-                <AiCalibrationPanel data={calibration} onRunCalibration={runCalibration} />
-              </ErrorBoundary>
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <ErrorBoundary label="TradeQuality">
-                  <TradeQualityPanel data={tradeQuality} />
+            {/* ── Advanced Analytics Section ────────────────────────────────── */}
+            <div className="border-t border-border/30 pt-2">
+              <h2 className="text-[10px] text-muted-foreground uppercase tracking-[0.2em] font-semibold mb-3 px-0.5">
+                Advanced Forward Testing &amp; Calibration
+              </h2>
+              <div className="flex flex-col gap-4">
+
+                <ErrorBoundary label="ForwardTesting">
+                  <Suspense fallback={<PanelSkeleton />}>
+                    <ForwardTestingPanel data={forwardTesting} onRefresh={refreshForwardTest} />
+                  </Suspense>
                 </ErrorBoundary>
-                <ErrorBoundary label="Overtrading">
-                  <OvertradingPanel data={overtrading} />
+
+                <ErrorBoundary label="AiCalibration">
+                  <Suspense fallback={<PanelSkeleton />}>
+                    <AiCalibrationPanel data={calibration} onRunCalibration={runCalibration} />
+                  </Suspense>
                 </ErrorBoundary>
-              </div>
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <ErrorBoundary label="AdaptiveOptimization">
-                  <AdaptiveOptimizationPanel data={optimization} onRunOptimization={runOptimization} />
-                </ErrorBoundary>
-                <ErrorBoundary label="ExecutionAnalytics">
-                  <ExecutionAnalyticsPanel data={execAnalytics} />
-                </ErrorBoundary>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <ErrorBoundary label="TradeQuality">
+                    <Suspense fallback={<PanelSkeleton />}>
+                      <TradeQualityPanel data={tradeQuality} />
+                    </Suspense>
+                  </ErrorBoundary>
+                  <ErrorBoundary label="Overtrading">
+                    <Suspense fallback={<PanelSkeleton />}>
+                      <OvertradingPanel data={overtrading} />
+                    </Suspense>
+                  </ErrorBoundary>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <ErrorBoundary label="AdaptiveOptimization">
+                    <Suspense fallback={<PanelSkeleton />}>
+                      <AdaptiveOptimizationPanel data={optimization} onRunOptimization={runOptimization} />
+                    </Suspense>
+                  </ErrorBoundary>
+                  <ErrorBoundary label="ExecutionAnalytics">
+                    <Suspense fallback={<PanelSkeleton />}>
+                      <ExecutionAnalyticsPanel data={execAnalytics} />
+                    </Suspense>
+                  </ErrorBoundary>
+                </div>
+
               </div>
             </div>
+
           </div>
 
           {/*
-            ── Bottom offline banner ───────────────────────────────────────
-            Always rendered — hidden via className (stable final sibling).
+            ── Bottom offline banner — always rendered, className controls ────
           */}
           <div className={showBotBanner
             ? "flex items-center gap-3 px-4 py-3 rounded-md border border-red-500/30 bg-red-500/5 text-red-400 text-sm"
