@@ -31,8 +31,8 @@
     "trade_mode": 4,
     "visible": true
   },
-  "response_ms": 20,
-  "checked_at": "2026-05-24T15:14:33Z",
+  "response_ms": 11.8,
+  "checked_at": "2026-05-24T16:34:39Z",
   "platform": "Linux",
   "steps": [
     {

@@ -1,6 +1,158 @@
 {
   "events": [
     {
+      "id": "1779640552447-dway",
+      "ts": "2026-05-24T16:35:52.447Z",
+      "type": "bot_exit",
+      "label": "Bot process exited",
+      "detail": "Exit code: 1",
+      "severity": "error"
+    },
+    {
+      "id": "1779640550059-9g8t",
+      "ts": "2026-05-24T16:35:50.059Z",
+      "type": "bot_start",
+      "label": "Bot started",
+      "detail": "Started via dashboard",
+      "severity": "success"
+    },
+    {
+      "id": "1779640546396-kqc8",
+      "ts": "2026-05-24T16:35:46.396Z",
+      "type": "stop",
+      "label": "Bot stopped",
+      "detail": "Stop command sent from dashboard",
+      "severity": "info"
+    },
+    {
+      "id": "1779640545971-kxin",
+      "ts": "2026-05-24T16:35:45.971Z",
+      "type": "bot_exit",
+      "label": "Bot process exited",
+      "detail": "Exit code: 1",
+      "severity": "error"
+    },
+    {
+      "id": "1779640543791-jg4i",
+      "ts": "2026-05-24T16:35:43.791Z",
+      "type": "bot_start",
+      "label": "Bot started",
+      "detail": "Started via dashboard",
+      "severity": "success"
+    },
+    {
+      "id": "1779640536327-mw9n",
+      "ts": "2026-05-24T16:35:36.327Z",
+      "type": "bot_exit",
+      "label": "Bot process exited",
+      "detail": "Exit code: 1",
+      "severity": "error"
+    },
+    {
+      "id": "1779640534125-y1ck",
+      "ts": "2026-05-24T16:35:34.125Z",
+      "type": "bot_start",
+      "label": "Bot started",
+      "detail": "Started via dashboard",
+      "severity": "success"
+    },
+    {
+      "id": "1779640504852-514d",
+      "ts": "2026-05-24T16:35:04.852Z",
+      "type": "bot_exit",
+      "label": "Bot process exited",
+      "detail": "Exit code: 1",
+      "severity": "error"
+    },
+    {
+      "id": "1779640502672-rju4",
+      "ts": "2026-05-24T16:35:02.672Z",
+      "type": "bot_start",
+      "label": "Bot started",
+      "detail": "Started via dashboard",
+      "severity": "success"
+    },
+    {
+      "id": "1779640368339-z7bn",
+      "ts": "2026-05-24T16:32:48.339Z",
+      "type": "bot_exit",
+      "label": "Bot process exited",
+      "detail": "Exit code: 1",
+      "severity": "error"
+    },
+    {
+      "id": "1779640366063-a766",
+      "ts": "2026-05-24T16:32:46.063Z",
+      "type": "bot_start",
+      "label": "Bot started",
+      "detail": "Started via dashboard",
+      "severity": "success"
+    },
+    {
+      "id": "1779640312702-3c4p",
+      "ts": "2026-05-24T16:31:52.702Z",
+      "type": "bot_exit",
+      "label": "Bot process exited",
+      "detail": "Exit code: 1",
+      "severity": "error"
+    },
+    {
+      "id": "1779640310537-qf8f",
+      "ts": "2026-05-24T16:31:50.537Z",
+      "type": "bot_start",
+      "label": "Bot started",
+      "detail": "Started via dashboard",
+      "severity": "success"
+    },
+    {
+      "id": "1779640302865-9enh",
+      "ts": "2026-05-24T16:31:42.865Z",
+      "type": "bot_exit",
+      "label": "Bot process exited",
+      "detail": "Exit code: 1",
+      "severity": "error"
+    },
+    {
+      "id": "1779640300659-2xrr",
+      "ts": "2026-05-24T16:31:40.659Z",
+      "type": "bot_start",
+      "label": "Bot started",
+      "detail": "Started via dashboard",
+      "severity": "success"
+    },
+    {
+      "id": "1779640294392-5hb4",
+      "ts": "2026-05-24T16:31:34.392Z",
+      "type": "bot_exit",
+      "label": "Bot process exited",
+      "detail": "Exit code: 1",
+      "severity": "error"
+    },
+    {
+      "id": "1779640292222-6xcq",
+      "ts": "2026-05-24T16:31:32.222Z",
+      "type": "bot_start",
+      "label": "Bot started",
+      "detail": "Started via dashboard",
+      "severity": "success"
+    },
+    {
+      "id": "1779640276438-r6pv",
+      "ts": "2026-05-24T16:31:16.438Z",
+      "type": "bot_exit",
+      "label": "Bot process exited",
+      "detail": "Exit code: 1",
+      "severity": "error"
+    },
+    {
+      "id": "1779640274212-t8vb",
+      "ts": "2026-05-24T16:31:14.212Z",
+      "type": "bot_start",
+      "label": "Bot started",
+      "detail": "Started via dashboard",
+      "severity": "success"
+    },
+    {
       "id": "1779638680674-tsyj",
       "ts": "2026-05-24T16:04:40.674Z",
       "type": "bot_exit",
